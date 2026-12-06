@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>圣诞夜</title>
+<style>
+:root{color-scheme:dark;--ink:#fff0ff;--muted:#d7c5eb;--line:#ffe9ff38;--glass:#241939b5}
+*{box-sizing:border-box}body{margin:0;background:#1b1232;color:var(--ink);font:16px system-ui,sans-serif}button{font:inherit;color:inherit;cursor:pointer;border:1px solid var(--line);border-radius:100px;background:#3c2c55;padding:.7rem 1.1rem}button:hover{background:#604579}button:focus-visible{outline:3px solid #b9f5e4;outline-offset:4px}button:disabled{opacity:.5;cursor:wait}[hidden]{display:none!important}
+header{position:relative;z-index:2;display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px clamp(16px,5vw,68px);border-bottom:1px solid var(--line);background:#111831}.actions{display:flex;gap:8px;flex-wrap:wrap}.primary{background:#f7d9d8;color:#311b40;border-color:transparent;font-weight:700}.primary:hover{background:#ffe5f6}
+.stage{min-height:660px;height:calc(100svh - 79px);position:relative;overflow:hidden;isolation:isolate;background:radial-gradient(ellipse at 50% 69%,#252d3e 0%,#10192c 48%,#080d1c 88%)}canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#constellation{position:absolute;inset:24% 0 22%;perspective:720px;pointer-events:none;user-select:none}
+.stage.expanded #constellation{pointer-events:auto;touch-action:none;cursor:grab}
+.stage.expanded #constellation.dragging,.dragging .card{cursor:grabbing}
+.card{position:absolute;left:50%;top:50%;width:clamp(58px,10vw,118px);aspect-ratio:1;padding:0;display:grid;border:0;border-radius:8px;background:transparent;color:#f4f8ff;transform:translate(-50%,-50%) translate3d(var(--x),var(--y),var(--z)) rotateX(var(--rx)) rotateY(var(--ry)) scale(var(--hover-scale,var(--scale)));opacity:var(--opacity);z-index:var(--layer);transition:transform .46s cubic-bezier(.22,.72,.23,1),opacity .3s;cursor:grab}
+.card:hover{background:transparent}
+.dragging .card,.rotating .card{transition:none}
+.card[aria-hidden="true"]{pointer-events:none}
+.shape-frame{--shape:inset(6% round 6%);position:relative;display:block;min-height:0;width:100%;height:100%;filter:drop-shadow(0 0 3px #e9f3ff66);pointer-events:none}
+.shape-frame[data-shape="star"]{--shape:polygon(50% 2%,64% 31%,97% 36%,73% 59%,80% 92%,50% 76%,20% 92%,27% 59%,3% 36%,36% 31%)}
+.shape-frame[data-shape="round"]{--shape:circle(45% at 50% 50%)}
+.shape-frame[data-shape="heart"]{--shape:polygon(50% 93%,15% 62%,7% 47%,6% 34%,10% 23%,18% 15%,28% 12%,39% 15%,46% 20%,50% 26%,54% 20%,61% 15%,72% 12%,82% 15%,90% 23%,94% 34%,93% 47%,85% 62%)}
+@supports (clip-path:shape(from 0% 0%,line to 100% 100%,close)){.shape-frame[data-shape="heart"]{--shape:shape(from 50% 93%,curve to 6% 34% with 44% 86% / 3% 61%,curve to 50% 26% with 8% 7% / 38% 4%,curve to 94% 34% with 62% 4% / 92% 7%,curve to 50% 93% with 97% 61% / 56% 86%,close)}}
+.shape-frame[data-shape="diamond"]{--shape:polygon(50% 3%,96% 50%,50% 97%,4% 50%)}
+.shape-frame::before{content:'';position:absolute;inset:0;clip-path:var(--shape);background:linear-gradient(120deg,#eef3ff 18%,#b8c5dc 39%,#fff 48%,#fff 52%,#d9e4f7 61%,#edf4ff 82%);background-size:320% 100%;animation:frame-shimmer 6.5s ease-in-out infinite;animation-delay:var(--shimmer-delay)}
+.shape-crop{position:absolute;inset:1.7px;clip-path:var(--shape);background:#151c2c}
+.shape-crop img,.shape-crop .art{display:grid;width:100%;height:100%;min-height:0;object-fit:cover;font-size:2.3rem;-webkit-user-drag:none}
+.card.selected .shape-frame,.album-item:hover .shape-frame,.gesture-target .shape-frame{filter:drop-shadow(0 0 6px #f6faffcf)}
+@keyframes frame-shimmer{0%,22%{background-position:100% 0}70%,100%{background-position:0 0}}
+.card .hover-media{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;border:1px solid #f5f8ff;border-radius:5px;background:#101624;box-shadow:0 0 12px #eef7ff73}
+.card.previewing .shape-frame{visibility:hidden}
+@media (hover:hover) and (pointer:fine){
+  .expanded #constellation:not(.dragging):not(.rotating) .card.previewing:hover{--hover-scale:2.4;z-index:50;cursor:zoom-in;transition-delay:.08s,0s}
+}
+#camera{background:#34476c;border-color:#c0acee99}#camera:hover{background:#6a568e}#camera[aria-pressed="true"]{border-color:#b9f5e4}.help strong{color:#f7e8ff}.art{background:var(--art);display:grid;place-items:center;font:3.6rem Georgia;color:#fff6ec;text-shadow:0 0 22px #ffffffa8}
+.controls{position:absolute;bottom:13%;left:0;right:0;display:flex;justify-content:center;align-items:center;gap:8px}.controls button{background:var(--glass);backdrop-filter:blur(8px)}.controls button:hover{background:#604579}.help{position:absolute;bottom:2.8%;left:12px;right:12px;text-align:center;font-size:.9rem;color:var(--muted)}.help p{margin:.3rem}.camera-box{position:absolute;right:18px;top:14px;z-index:9;width:min(170px,27vw);border-radius:13px;overflow:hidden;background:#261a3e;border:1px solid var(--line)}.camera-box video{width:100%;display:block;transform:scaleX(-1)}#cameraLabel{display:block;text-align:center;font-size:.8rem;padding:5px}.toast{position:fixed;z-index:11;top:85px;left:50%;transform:translateX(-50%);width:max-content;max-width:86vw;text-align:center;padding:10px 16px;border-radius:16px;background:#38284f;border:1px solid var(--line)}dialog{border:1px solid var(--line);background:#2c1e46;color:var(--ink);border-radius:20px;width:min(88vw,860px);padding:12px 16px 14px}dialog::backdrop{background:#130c23d9;backdrop-filter:blur(10px)}.viewer-head,.viewer-foot{display:flex;justify-content:space-between;align-items:center;gap:10px}.viewer-head h2{font-size:1rem;overflow-wrap:anywhere}.viewer-content{height:min(65vh,690px);display:grid;place-items:center;margin:7px 0 12px}.viewer-content img{width:auto;height:auto;max-width:100%;max-height:100%;min-height:0;object-fit:contain;border:1px solid #f3f7ff;border-radius:5px;box-shadow:0 0 14px #eaf3ff55}.viewer-content .art{width:100%;height:100%;border-radius:12px;font-size:8rem}
+@media(max-width:580px){header{padding:12px}.actions button{padding:.55rem .68rem;font-size:.87rem}.stage{height:calc(100svh - 62px);min-height:530px}.camera-box{top:7px;width:82px}.controls{bottom:15%}.controls button{padding:.55rem .7rem}.help{font-size:.8rem}}
+@media(prefers-reduced-motion:reduce){.card{transition:none}.shape-frame::before{animation:none}}
+
+.header-left{display:flex;align-items:center;gap:clamp(6px,2vw,22px)}
+#openAlbum{white-space:nowrap;background:#27344b;border-color:#f5dba35e}
+#albumDialog{background:#142131;border-color:#bd9f61;height:min(82dvh,820px)}
+#albumDialog[open]{display:flex;flex-direction:column}
+#albumDialog p{margin:.45rem 0;color:var(--muted)}
+#albumGrid{flex:1;overflow:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px;align-content:start;padding:8px 4px 12px}
+.album-item{border:0;border-radius:7px;display:grid;grid-template-rows:minmax(0,1fr) auto;text-align:center;background:transparent;aspect-ratio:1;padding:4px;overflow:hidden;position:relative}
+.album-item:hover{background:#e4efff0d}
+.album-item .art{font-size:2.2rem}
+.album-item-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.8rem;padding:4px 3px 0}
+.album-note{font-size:.88rem}#importStatus:empty{display:none}.gesture-target{outline:2px solid #f3f7ff;outline-offset:3px}
+#albumAdd{align-self:flex-start;margin-top:9px}
+.media-badge{position:absolute;bottom:6px;right:6px;border-radius:4px;background:#111827de;color:#fff2d6;font-size:10px;padding:2px 4px;pointer-events:none}
+.album-item .media-badge{bottom:26px}
+.viewer-content video{width:100%;height:100%;min-height:0;object-fit:contain;border-radius:3px}
+.viewer-content:has(video){background:#0a101b;border:1px solid #f3f7ff;border-radius:6px;box-shadow:0 0 14px #eaf3ff55}
+#playbackStatus{color:#ffe2b4;font-size:.92rem}
+#candyPointer{position:fixed;top:0;left:0;width:40px;height:43px;z-index:60;pointer-events:none;filter:drop-shadow(0 0 8px #ff8d83a6)}
+#candyPointer span{display:block;position:relative;width:23px;height:36px;transform:rotate(30deg)}
+#candyPointer span::before{content:'';position:absolute;left:5px;top:1px;width:21px;height:21px;border-radius:50%;background:repeating-conic-gradient(from 10deg,#ffdce0 0deg 25deg,#ad2948 25deg 55deg);border:1px solid #f4d286;box-shadow:inset 0 0 5px #fff9ef}
+#candyPointer span::after{content:'';position:absolute;left:15px;top:23px;height:16px;width:4px;border-radius:4px;background:#ffefd2}
+#candyPointer.targeting{filter:drop-shadow(0 0 12px #ffe2a4)}
+@media(max-width:580px){header{gap:6px}#openAlbum{padding:.55rem .66rem;font-size:.87rem}#albumGrid{grid-template-columns:repeat(auto-fill,minmax(92px,1fr))}}
+</style>
+<header><div class="header-left"><button id="openAlbum">总相册</button></div><div class="actions">
+<button id="camera" aria-pressed="false" aria-describedby="cameraHint">开启摄像头</button><button class="primary" id="add">＋ 添加照片或视频</button>
+<input id="files" type="file" accept="image/*,video/*,.heic,.heif,.mov,.m4v,.mp4,.webm" multiple hidden>
+</div></header>
+<main class="stage" id="stage">
+<canvas id="stars" aria-hidden="true"></canvas>
+
+<div class="camera-box" id="cameraBox" hidden><video id="video" autoplay playsinline muted></video><span id="cameraLabel">寻找手掌</span></div>
+<div id="constellation" aria-label="圣诞照片"></div><div id="candyPointer" aria-hidden="true" hidden><span></span></div>
+<div class="controls"><button id="expand">展开圣诞树</button></div>
+<div class="help"><p id="cameraHint">点右上角 <strong>开启摄像头</strong>，在浏览器弹窗中选 <strong>允许</strong></p><p id="albumHint">点击照片也能放大</p></div>
+</main>
+<output id="toast" class="toast" role="status" hidden></output>
+<dialog id="viewer"><div class="viewer-head"><h2 id="photoTitle"></h2><button id="close" aria-label="关闭大图">×</button></div><div class="viewer-content" id="large"></div><p id="playbackStatus" role="status" hidden></p><div class="viewer-foot"><button id="remove" hidden>移除照片</button></div></dialog>
+<dialog id="albumDialog" aria-labelledby="albumTitle">
+  <div class="viewer-head"><h2 id="albumTitle">总相册</h2><button id="closeAlbum" aria-label="关闭总相册">×</button></div>
+  <p id="albumCount"></p>
+  <p class="album-note">Live Photo 请把同名的原始照片和 MOV 一起选中。MP4 更适合跨浏览器播放。</p>
+  <div id="albumGrid"></div><p id="importStatus" role="status"></p>
+  <button id="albumAdd" class="primary">＋ 添加照片或视频</button>
+</dialog>
+<script type="module" src="./album.js"></script>
+</html>
