@@ -788,96 +788,193 @@ requestAnimationFrame(sky);
 
 const video = $('video');
 let stream, tracker, frame = 0, lastVideo = -1, lastScan = 0;
-let controlHand, palmHold, motion, palmTriggered = false, pinched = false, lastMove = -Infinity;
 const candy = $('candyPointer');
-let candyPosition, gestureTarget;
+let candyPosition, gestureTarget, blockedTarget;
+let targetSince = 0;
+let rotationPoint, poseHold, preferredHand;
+let fistLatched = false;
+let releaseSince = null;
+const version = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304';
+
 function clearCandy() {
   candy.hidden = true;
   candyPosition = null;
   gestureTarget?.classList.remove('gesture-target');
   gestureTarget = null;
 }
-function pointWithCandy(hand) {
+function nearbyCard(area, x, y) {
+  const selector = library.open ? '.album-item' : '.card:not([hidden])';
+  const direct = document.elementFromPoint(x,y)?.closest(selector);
+  if (direct && area.contains(direct)) return direct;
+  const bounds = area.getBoundingClientRect();
+  let nearest = null;
+  let bestGap = 13;
+  for (const card of area.querySelectorAll(selector)) {
+    const rect = card.getBoundingClientRect();
+    if (rect.bottom < bounds.top || rect.top > bounds.bottom) continue;
+    const gap = Math.hypot(Math.max(rect.left-x,0,x-rect.right),Math.max(rect.top-y,0,y-rect.bottom));
+    if (gap < bestGap) {
+      bestGap = gap;
+      nearest = card;
+    }
+  }
+  return nearest;
+}
+function pointWithCandy(hand, now) {
   const area = library.open ? $('albumGrid') : cards;
   const bounds = area.getBoundingClientRect();
   const host = library.open ? library : stage;
   if (candy.parentElement !== host) host.append(candy);
   const clamp = value => Math.min(1,Math.max(0,(value-.12)/.76));
-  const x = bounds.left + clamp(hand.fingerX)*bounds.width;
-  const y = bounds.top + clamp(hand.fingerY)*bounds.height;
-  const prior = candyPosition?.key === hand.key ? candyPosition : {x,y};
-  candyPosition = {key:hand.key,x:prior.x+(x-prior.x)*.38,y:prior.y+(y-prior.y)*.38};
+  const rawX = bounds.left + clamp(hand.fingerX)*bounds.width;
+  const rawY = bounds.top + clamp(hand.fingerY)*bounds.height;
+  const prior = candyPosition?.key === hand.key ? candyPosition : {x:rawX,y:rawY};
+  const x = prior.x + (rawX-prior.x)*.44;
+  const y = prior.y + (rawY-prior.y)*.44;
+  candyPosition = {key:hand.key,x,y};
   candy.hidden = false;
-  candy.style.transform = 'translate(' + (candyPosition.x-7) + 'px,' + (candyPosition.y-6) + 'px)';
-  const hit = document.elementFromPoint(candyPosition.x,candyPosition.y);
-  const target = hit?.closest(library.open ? '.album-item' : '.card') || null;
-  if (gestureTarget !== target) {
+  candy.style.transform = 'translate(' + (x-7) + 'px,' + (y-6) + 'px)';
+  const target = nearbyCard(area,x,y);
+  if (target !== blockedTarget) blockedTarget = null;
+  if (target !== gestureTarget || Math.hypot(x-prior.x,y-prior.y) > 13) targetSince = now;
+  if (target !== gestureTarget) {
     gestureTarget?.classList.remove('gesture-target');
     gestureTarget = target;
     gestureTarget?.classList.add('gesture-target');
   }
   candy.classList.toggle('targeting',Boolean(target));
+  if (!target || target === blockedTarget || now-targetSince < 420) return;
+  blockedTarget = target;
+  if (library.open) target.click();
+  else {
+    aimAt(Number(target.dataset.index),false);
+    openPhoto();
+  }
+  clearCandy();
 }
-const version = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304';
-const distance = (a,b) => Math.hypot((a.x-b.x)*video.videoWidth,(a.y-b.y)*video.videoHeight);
-function recognize(result, now) {
-  const hands = result.landmarks.map((points, i) => {
-    const scale = distance(points[0],points[9]) || 1;
-    const straight = [8,12,16,20].filter(tip => distance(points[tip],points[0]) > distance(points[tip-2],points[0]) + scale*.17).length;
-    const pinch = distance(points[4],points[8]) / scale;
-    return {
-      key:result.handedness?.[i]?.[0]?.categoryName ?? i,
-      x:1-points[9].x, y:points[9].y,
-      fingerX:1-points[8].x, fingerY:points[8].y,
-      open:straight === 4 && pinch > .55,
-      pinch
-    };
-  });
-  $('cameraLabel').textContent = hands.length ? '已识别 ' + hands.length + ' 只手' : '寻找手掌';
-  const held = hands.find(hand => hand.open && hand.key === controlHand) || hands.find(hand => hand.open);
-  if (held) {
-    if (palmHold?.key !== held.key) palmHold = {key:held.key, since:now};
-    if (!palmTriggered && now - palmHold.since > 150 && !viewer.open && !library.open) {
-      palmTriggered = true;
-      controlHand = held.key;
-      expanded = true;
-      layout();
-    } else if (now - palmHold.since > 150 && controlHand == null) controlHand = held.key;
-  } else { palmHold = null; palmTriggered = false; }
-  const chooser = hands.find(hand => hand.key !== (controlHand ?? held?.key)) || hands[0];
-  const touching = Boolean(chooser && chooser.pinch < (pinched ? .42 : .29));
-  if (chooser && !viewer.open && (expanded || library.open) && !touching && !pinched) {
-    pointWithCandy(chooser);
-  } else if (!chooser || viewer.open || (!expanded && !library.open)) {
-    clearCandy();
+
+function describeHand(points, key) {
+  // Convert the normalized coordinates to a common scale before comparing lengths.
+  const aspect = (video.videoWidth || 640)/(video.videoHeight || 480);
+  const scale = Math.hypot((points[0].x-points[9].x)*aspect, points[0].y-points[9].y) || .001;
+  const vector = (from,to) => [
+    (points[to].x-points[from].x)*aspect,
+    points[to].y-points[from].y,
+    ((points[to].z ?? 0)-(points[from].z ?? 0))*aspect
+  ];
+  const length = (from,to) => Math.hypot(...vector(from,to));
+  function straight(base, joint, tip) {
+    const incoming = vector(base,joint);
+    const outgoing = vector(joint,tip);
+    const dot = incoming.reduce((sum,value,index) => sum+value*outgoing[index],0);
+    const cosine = dot/(Math.hypot(...incoming)*Math.hypot(...outgoing) || 1);
+    return cosine > .56 && length(base,tip) > scale*.31;
   }
-  if (touching && !pinched) {
-    if (viewer.open) viewer.close();
-    else if (library.open && gestureTarget) gestureTarget.click();
-    else if (expanded && gestureTarget) {
-      aimAt(Number(gestureTarget.dataset.index),false);
-      openPhoto();
-    }
-    clearCandy();
-    motion = null;
-  }
-  pinched = touching;
-  // With two hands present, reserve the opening hand for the palm gesture.
-  const swiping = expanded && !viewer.open && !library.open && !pinched && chooser
-    && (chooser.key !== controlHand || !chooser.open) ? chooser : null;
-  if (!swiping) { motion = null; return; }
-  if (motion?.key !== swiping.key || now - motion.at > 390) {
-    motion = {...swiping, at:now};
+  const [index,middle,ring,little] = [5,9,13,17].map(base => straight(base,base+1,base+3));
+  const thumbOut = length(4,5) > scale*.65 && length(4,9) > scale*.88;
+  let pose = 'neutral';
+  if (index && middle && ring && little && thumbOut) pose = 'open';
+  else if (index && middle && !ring && !little) pose = 'rotate';
+  else if (index && !middle && !ring && !little) pose = 'point';
+  else if (!index && !middle && !ring && !little && !thumbOut) pose = 'fist';
+  return {
+    key,pose,
+    fingerX:1-points[8].x,fingerY:points[8].y,
+    pairX:1-(points[8].x+points[12].x)/2,pairY:(points[8].y+points[12].y)/2
+  };
+}
+function rotateWithHand(hand, now) {
+  const previous = rotationPoint?.key === hand.key && now-rotationPoint.at < 180
+    ? rotationPoint : null;
+  if (!previous) {
+    stopRotation();
+    clearHover();
+    cards.classList.add('rotating');
+    rotationPoint = {key:hand.key,x:hand.pairX,y:hand.pairY,at:now};
     return;
   }
-  const dx = swiping.x - motion.x;
-  const dy = swiping.y - motion.y;
-  if (now - lastMove > 550 && Math.abs(dx) > .15 && Math.abs(dy) < .10) {
-    stopRotation();
-    spin(dx * cards.clientWidth * 1.2, dy * cards.clientHeight);
-    lastMove = now;
-    motion = null;
+  const dx = hand.pairX-previous.x;
+  const dy = hand.pairY-previous.y;
+  if (Math.hypot(dx,dy) > .16) {
+    rotationPoint = {key:hand.key,x:hand.pairX,y:hand.pairY,at:now};
+    return;
   }
+  if (Math.hypot(dx,dy) < .0025) {
+    previous.at = now;
+    return;
+  }
+  const gain = Math.max(320,Math.min(cards.clientWidth,cards.clientHeight)*1.36);
+  spin(dx*gain,dy*gain);
+  rotationPoint = {key:hand.key,x:previous.x+dx*.78,y:previous.y+dy*.78,at:now};
+}
+function finishGestureRotation() {
+  if (!rotationPoint) return;
+  rotationPoint = null;
+  cards.classList.remove('rotating');
+}
+function recognize(result, now) {
+  const hands = result.landmarks.map((points,i) =>
+    describeHand(points,result.handedness?.[i]?.[0]?.categoryName ?? i));
+  const actionable = hands.filter(hand => hand.pose !== 'neutral');
+  const opener = !expanded && !viewer.open && !library.open
+    ? actionable.find(item => item.pose === 'open') : null;
+  const hand = opener || actionable.find(item => item.key === preferredHand && item.pose !== 'open')
+    || actionable.find(item => item.pose !== 'open')
+    || actionable[0]
+    || hands.find(item => item.key === preferredHand)
+    || hands[0];
+  if (!hand) {
+    $('cameraLabel').textContent = '寻找手掌';
+    poseHold = null;
+    releaseSince = null;
+    finishGestureRotation();
+    clearCandy();
+    return;
+  }
+  preferredHand = hand.key;
+  const pose = hand.pose;
+  const labels = {open:'五指张开',rotate:'双指旋转',point:'食指选照片',fist:'握拳返回',neutral:'等待手势'};
+  $('cameraLabel').textContent = labels[pose];
+  if (poseHold?.key !== hand.key || poseHold?.pose !== pose) poseHold = {key:hand.key,pose,at:now};
+  const duration = now-poseHold.at;
+
+  if (pose === 'fist' || hands.some(item => item.pose === 'fist')) releaseSince = null;
+  else {
+    releaseSince ??= now;
+    if (now-releaseSince >= 140) fistLatched = false;
+  }
+
+  if (pose === 'rotate' && expanded && !viewer.open && !library.open) {
+    clearCandy();
+    if (duration >= 80) rotateWithHand(hand,now);
+    return;
+  }
+  finishGestureRotation();
+
+  if (pose === 'fist' && duration >= 200 && !fistLatched) {
+    fistLatched = true;
+    clearCandy();
+    if (viewer.open) viewer.close();
+    else if (library.open) {
+      library.close();
+      expanded = false;
+      layout();
+    } else if (expanded) {
+      stopRotation();
+      clearHover();
+      expanded = false;
+      blockedTarget = null;
+      layout();
+    }
+    return;
+  }
+  if (pose === 'open' && duration >= 170 && !fistLatched && !expanded && !viewer.open && !library.open) {
+    expanded = true;
+    layout();
+  }
+  if (pose === 'point' && duration >= 95 && !viewer.open && (expanded || library.open)) {
+    pointWithCandy(hand,now);
+  } else clearCandy();
 }
 function scan(now) {
   if (!stream) return;
@@ -898,9 +995,11 @@ function stop() {
   $('camera').textContent = '开启摄像头';
   $('camera').setAttribute('aria-pressed', 'false');
   $('cameraHint').textContent = '点右上角「开启摄像头」，在浏览器弹窗中选择「允许」';
-  controlHand = palmHold = motion = null;
+  preferredHand = poseHold = blockedTarget = null;
+  releaseSince = null;
+  fistLatched = false;
+  finishGestureRotation();
   clearCandy();
-  palmTriggered = pinched = false;
   lastVideo = -1;
 }
 $('camera').onclick = async () => {
@@ -927,7 +1026,7 @@ $('camera').onclick = async () => {
     }
     button.textContent = '关闭摄像头';
     button.setAttribute('aria-pressed', 'true');
-    $('cameraHint').textContent = '张开手掌展开 · 用食指移动拐杖糖指针 · 对准后捏合拇指和食指';
+    $('cameraHint').textContent = '五指张开展开 · 食指和中指同向移动旋转 · 单食指停留放大 · 握拳返回';
     frame = requestAnimationFrame(scan);
   } catch (error) {
     stop();
